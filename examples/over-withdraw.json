@@ -1,0 +1,18 @@
+{
+  "steps": [
+    {
+      "label": "a stranger withdraws more than the vault holds",
+      "from": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "to": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+      "sig": "withdraw(uint256)",
+      "args": [
+        "1000000000000000000000"
+      ]
+    }
+  ],
+  "watch": {
+    "balances": [
+      "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+    ]
+  }
+}

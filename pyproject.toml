@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "callsim"
+version = "0.1.0"
+description = "Run a sequence of calls against a chain and show the balance and storage changes they caused."
+readme = "README.md"
+requires-python = ">=3.9"
+license = {text = "MIT"}
+authors = [{name = "bugshunter666"}]
+keywords = ["ethereum", "evm", "anvil", "security", "review"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Environment :: Console",
+    "Topic :: Security",
+]
+
+[project.scripts]
+callsim = "callsim.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/bugshunter666/callsim"
+
+[tool.setuptools]
+packages = ["callsim"]
