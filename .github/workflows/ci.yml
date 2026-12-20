@@ -1,0 +1,108 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python-version: "3.9"
+            os: ubuntu-22.04
+          - python-version: "3.10"
+            os: ubuntu-latest
+          - python-version: "3.12"
+            os: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install
+        run: python -m pip install --upgrade pip && python -m pip install -e .
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v
+      - name: An unreadable scenario exits 2
+        run: |
+          set +e
+          callsim --rpc http://127.0.0.1:1 --scenario /nonexistent.json > /dev/null 2>&1
+          code=$?
+          echo "bad_scenario_exit=$code"
+          test "$code" -eq 2
+
+  endtoend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: foundry-rs/foundry-toolchain@v1
+      - name: Install the tool
+        run: python -m pip install -e .
+      - name: Deposit, withdraw, then ask for more than the vault holds
+        run: |
+          set -e
+          mkdir -p /tmp/p/src && cd /tmp/p
+          printf '%s\n' '[profile.default]' 'src = "src"' 'out = "out"' 'libs = []' > foundry.toml
+          cat > src/Vault.sol <<'SOL'
+          // SPDX-License-Identifier: MIT
+          pragma solidity 0.8.24;
+
+          contract Vault {
+              address public owner;
+              uint256 public total;
+
+              constructor() {
+                  owner = msg.sender;
+              }
+
+              function deposit() external payable {
+                  total += msg.value;
+              }
+
+              function withdraw(uint256 amount) external {
+                  total -= amount;
+                  payable(msg.sender).transfer(amount);
+              }
+          }
+          SOL
+          forge build --quiet
+          anvil --port 8545 --silent > /tmp/anvil.log 2>&1 &
+          sleep 6
+          KEY=0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80
+          RPC=http://127.0.0.1:8545
+          SENDER=0x70997970C51812dc3A010C7d01b50e0d17dc79C8
+          STRANGER=0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC
+          VAULT=$(forge create src/Vault.sol:Vault --rpc-url $RPC --private-key $KEY --broadcast 2>&1 | grep "Deployed to:" | awk '{print $3}')
+          echo "vault=$VAULT"
+
+          python3 - "$VAULT" "$SENDER" "$STRANGER" <<'PY2'
+          import json, sys
+          vault, sender, stranger = sys.argv[1], sys.argv[2], sys.argv[3]
+          json.dump({"steps": [
+              {"label": "deposit", "from": sender, "to": vault, "sig": "deposit()", "value": "3000000000000000000"},
+              {"label": "withdraw", "from": sender, "to": vault, "sig": "withdraw(uint256)", "args": ["1000000000000000000"]},
+          ], "watch": {"balances": [sender, vault], "slots": [{"address": vault, "slot": "0x1"}]}},
+              open("/tmp/ok.json", "w"))
+          json.dump({"steps": [
+              {"label": "over-withdraw", "from": stranger, "to": vault, "sig": "withdraw(uint256)", "args": ["1000000000000000000000"]},
+          ], "watch": {"balances": [vault]}}, open("/tmp/bad.json", "w"))
+          PY2
+
+          OUT=$(callsim --rpc $RPC --scenario /tmp/ok.json)
+          echo "$OUT"
+          echo "$OUT" | grep -q "what changed" || { echo "no state change was reported"; exit 1; }
+          echo "$OUT" | grep -q "slot" || { echo "the watched slot was not reported"; exit 1; }
+
+          set +e
+          callsim --rpc $RPC --scenario /tmp/bad.json
+          code=$?
+          set -e
+          echo "revert_exit=$code"
+          test "$code" -eq 1
